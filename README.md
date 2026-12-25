@@ -1,52 +1,56 @@
-# sketch2ride — draw a vehicle by hand, get a coloured one back
+# sketch2ride — draw a vehicle with your finger, get a coloured one back
 
-A drawing on paper becomes a shaded cartoon vehicle, in place, at the size you drew it. Everything runs in the browser: no libraries, no build step, no design tool. Just typed arrays and pixel maths.
+You draw on the screen with your finger: two wheels, then the body. A moment later the same strokes are a shaded cartoon vehicle, in the same place and at the same proportions. Everything runs in the browser: no libraries, no build step, no design tool. Just typed arrays and pixel maths.
 
 Live page: https://moustafamzaalouk.github.io/sketch2ride/
 
-The idea came from a short reel that draws a truck with a marker straight on a kitchen counter and turns it into a finished cartoon truck with Python + NumPy + OpenCV. This is the same trick as a self-contained web app that works from a phone camera photo.
+The idea came from a short reel where someone draws a vehicle on a screen with a finger and it turns into a finished cartoon render, made with Python + NumPy + OpenCV. This is the same trick as a self-contained web page that works on a phone.
 
 ## What it does
 
-1. You photograph a hand-drawn vehicle: two wheels (closed circles) and a body outline.
-2. The app finds the ink: grayscale → integral image → adaptive threshold, so a pencil on paper and a marker on a dark counter both work.
-3. It finds the two wheels with a circular Hough vote, then verifies every candidate by asking how much of its circumference really lies on drawn ink. The best matching pair that sits side by side becomes the wheels.
-4. It fills the shape you actually drew: the interior of your outline is flood-filled (the ink acts as a wall), shaded top-to-bottom, given a rim, a specular streak, a dark outline, generated cab windows that follow your roof line, a door line and a headlight.
-5. Wheels are painted over your drawn circles: treaded tyre, rim, six spokes, hub.
-6. The paint is composited back over your photo, multiplied by the photo's own brightness so the surface texture still shows through, plus a soft contact shadow.
+1. You draw with a finger or mouse on the canvas. Strokes are kept as points.
+2. About half a second after you lift your finger, the strokes are rasterised and analysed:
+   - **Ink** — grayscale, then an integral-image adaptive threshold, so light and heavy strokes both count.
+   - **Wheels** — a circular Hough vote over the drawn ink, then every candidate is verified by asking how much of its circumference really lies on a stroke. The best side-by-side pair becomes the wheels.
+   - **Body** — the interior of your outline is flood-filled with the drawn strokes acting as walls, then shaded top-to-bottom with a rim, a specular streak, a dark outline, generated cab windows that follow your roof line, a door line and a headlight.
+   - **Wheels painted over your circles** — treaded tyre, rim, six spokes, hub.
+3. The result replaces the drawing on the same canvas, so it sits exactly where you drew it. A **قبل / بعد** slider shows your raw drawing against the render.
 
 If your outline is open (the flood leaks out), it switches to a fallback: it redraws a cartoon body fitted to your wheels and the extent of your drawing.
 
 ## Using it
 
-- Open the page, tap **صوّر رسمتك** (take a photo / choose an image), or **جرّب مثال جاهز** to run it on the included sketch.
-- Pick a body colour; drag the **قبل / بعد** slider to compare with your drawing.
-- If the wheels were found in the wrong place, tap **عدّل العجل**, drag the two handles onto your wheels, set the radius with the slider, and it repaints.
-- **نزّل الصورة** saves the result as a PNG.
+- Draw on the canvas with your finger. Two closed circles for the wheels first, then the body outline.
+- Pick a colour from the swatches; the vehicle repaints.
+- Drag **قبل / بعد** to compare with your drawing.
+- If the wheels were found in the wrong place, tap **عدّل العجل**, drag the two handles onto your circles, set the radius with the slider.
+- **نزّل الصورة** saves the render as a PNG.
+- **شوف مثال** draws a sample vehicle for you, so you can see what the app expects.
 
 ## How it is built
 
-- `core.js` — the whole pipeline as pure functions over `{data: Uint8ClampedArray, width, height}`. No DOM. Runs in the browser and in Node (the test harness uses it directly).
-- `app.js` — camera/upload, canvas, colour swatches, compare slider, wheel handles, download.
+- `core.js` — the whole pipeline as pure functions over `{data: Uint8ClampedArray, width, height}`. No DOM. It runs unchanged in the browser and in Node (the test harness uses it directly).
+- `app.js` — drawing surface, pointer events, canvas rasterising, colour swatches, compare slider, wheel handles, download.
 - `index.html` — Arabic RTL UI, no framework.
 
-Roughly 400 ms for a 1200×900 photo on a laptop, and the whole thing is under 40 KB of JavaScript.
+Roughly 300–500 ms per render for an 1100 px canvas on a laptop, and the whole thing is about 40 KB of JavaScript.
 
 ## What works, and what does not
 
-Tested on nine synthetic sketches (pencil on paper, marker on a dark counter, rotated, an open outline, a plain box) at 1200×900:
+Verified on synthetic sketches fed straight into `core.js` (pencil on paper, marker on a dark surface, rotated a few degrees, an open outline, a plain box) at 1200×900:
 
-- Wheel detection: correct on all closed-circle sketches (within a few pixels of the true centre and radius), including the rotated and dark-background ones.
-- Fill mode: renders a clean coloured vehicle on all of those.
-- Open outlines: falls back to the redrawn body. It works, but the vehicle is a generic shape rather than yours, and your leftover outline stays visible around it.
+- Wheel detection: correct on every closed-circle sketch, within a few pixels of the true centre and radius, including the rotated and dark-background ones.
+- Fill mode: a clean coloured vehicle on all of those.
+- Open outlines: falls back to the redrawn body. It works, but the vehicle is a generic shape rather than yours, and your leftover stroke stays visible around it.
 
-Not verified, and honest limits:
+Honest limits:
 
-- **Real phone photos are untested.** All testing was on synthetic images. A photo with a hand in frame, a strong shadow across the paper, or a page seen at a steep angle will likely need the manual wheel handles.
-- **Wheels drawn as ellipses** (common when the phone is tilted) are found less reliably than circles; the manual handles exist for that.
-- **One vehicle shape family.** The fill follows your outline, but the generated details (windows, door, headlight) assume a side view of a car-like vehicle facing right. A van seen from the front, or a motorcycle, will look wrong.
-- **No perspective correction.** The paint follows the photo as drawn, so a photo taken at an angle stays at that angle.
-- **The countertop in the original reel is not reproduced**: the app paints on your photo, it does not remove the table.
+- **One vehicle family.** The fill follows your outline, but the generated details (windows, door, headlight) assume a side view of a car-like vehicle facing right. A van seen from the front, or a motorcycle, will look wrong.
+- **Wheels must be circles.** Ellipses and open arcs are found less reliably; the manual wheel handles exist for that.
+- **Closed shapes only for fill mode.** If your body outline has a gap, the flood leaks out and you get the fallback shape instead of your own.
+- **No undo history beyond stroke-by-stroke**, and no redo.
+- **No perspective, no layers, no shading controls.** One colour per vehicle, one light direction.
+- **Performance on old phones** is untested; the pipeline is single-threaded on the main thread, so a very slow device will show a short pause after each stroke.
 
 ## Running it locally
 
@@ -61,7 +65,7 @@ It needs a server rather than `file://` because `app.js` is an ES module.
 
 ## Test harness
 
-`test/` holds the synthetic-sketch generator (`gen.py`, `gen2.py`), a Node runner that applies the same `core.js` to a PNG (`run.mjs`, `info.mjs`) and the outputs. It reads and writes raw RGBA through ffmpeg, so no image library is needed:
+`test/` holds the synthetic-sketch generators (`gen.py`, `gen2.py`), Node runners that apply the same `core.js` to a PNG (`run.mjs`, `info.mjs`) and the outputs. They read and write raw RGBA through ffmpeg, so no image library is needed:
 
 ```bash
 cd test
