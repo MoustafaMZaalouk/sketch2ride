@@ -468,7 +468,10 @@ export function renderSketch(img, options = {}) {
   const { width: w, height: h } = img;
   const gray = grayOf(img);
   const rawInk = inkMask(gray, w, h);
-  const ink = dilate(rawInk, w, h, 1);
+  // stroke-closing strength scales with the canvas: a phone-sized drawing has
+  // thinner strokes, so hairline gaps between them need a wider wall
+  const baseIters = Math.max(1, Math.min(3, Math.round(Math.min(w, h) / 400)));
+  const ink = dilate(rawInk, w, h, baseIters);
   const found = findWheels(gray, rawInk, w, h);
   let wheels = found.wheels;
   const bboxInk = bboxOf(ink, w, h);
@@ -486,14 +489,12 @@ export function renderSketch(img, options = {}) {
   const r = (wheels[0].r + wheels[1].r) / 2;
   const cy = (wheels[0].y + wheels[1].y) / 2;
 
-  // exterior of the drawing
+  // exterior of the drawing, and the interior of the shape, trying a wider
+  // stroke wall each time: if the outline still leaks, fall back to the
+  // redrawn body rather than filling the whole picture
   const border = [];
   for (let x = 0; x < w; x++) { border.push([x, 0], [x, h - 1]); }
   for (let y = 0; y < h; y++) { border.push([0, y], [w - 1, y]); }
-  const outside = flood(ink, w, h, border).mask;
-
-  // body: flood from points above the axle line between the wheels
-  let bodyMask = null;
   const seeds = [];
   const midX = (wheels[0].x + wheels[1].x) / 2;
   for (let k = 1; k <= 14; k++) {
@@ -502,23 +503,35 @@ export function renderSketch(img, options = {}) {
       seeds.push([Math.round(midX + (k % 2 ? 1 : -1) * r * 0.2 * k), Math.round(cy - r * 0.4 - r * 0.15 * k)]);
     }
   }
-  let bestArea = 0;
-  for (const s of seeds) {
-    if (s[0] < 0 || s[0] >= w || s[1] < 0 || s[1] >= h) continue;
-    if (ink[s[1] * w + s[0]] || outside[s[1] * w + s[0]]) continue;
-    const res = flood(ink, w, h, [s], Math.round(w * h * 0.55));
-    if (res.overflow) continue;
-    if (res.area <= bestArea) continue;
-    const bb = bboxOf(res.mask, w, h);
-    if (!bb) continue;
-    if (bb.y0 > cy - r * 0.55) continue;                 // must rise above the axle line
-    if (bb.x1 - bb.x0 < r * 1.6) continue;               // must span the two wheels
-    if (bb.y1 - bb.y0 < r * 0.7) continue;
-    const bcx = (bb.x0 + bb.x1) / 2, bcy = (bb.y0 + bb.y1) / 2;
-    if (wheels.some((wh) => Math.hypot(wh.x - bcx, wh.y - bcy) < wh.r * 0.75)) continue;  // that is a wheel, not the body
-    bestArea = res.area;
-    bodyMask = res.mask;
+  let bodyMask = null, outside = null, bestArea = 0, inkUsed = ink;
+  for (const iters of [baseIters, baseIters + 1, baseIters + 2]) {
+    const inkTry = iters === baseIters ? ink : dilate(rawInk, w, h, iters);
+    const outsideTry = flood(inkTry, w, h, border).mask;
+    let areaTry = 0, maskTry = null;
+    for (const s of seeds) {
+      if (s[0] < 0 || s[0] >= w || s[1] < 0 || s[1] >= h) continue;
+      if (inkTry[s[1] * w + s[0]] || outsideTry[s[1] * w + s[0]]) continue;
+      const res = flood(inkTry, w, h, [s], Math.round(w * h * 0.55));
+      if (res.overflow) continue;
+      if (res.area <= areaTry) continue;
+      const bb = bboxOf(res.mask, w, h);
+      if (!bb) continue;
+      if (bb.y0 > cy - r * 0.55) continue;
+      if (bb.x1 - bb.x0 < r * 1.6) continue;
+      if (bb.y1 - bb.y0 < r * 0.7) continue;
+      const bcx = (bb.x0 + bb.x1) / 2, bcy = (bb.y0 + bb.y1) / 2;
+      if (wheels.some((wh) => Math.hypot(wh.x - bcx, wh.y - bcy) < wh.r * 0.75)) continue;
+      areaTry = res.area;
+      maskTry = res.mask;
+    }
+    if (!outside) outside = outsideTry;
+    if (maskTry && areaTry > w * h * 0.004) {
+      bodyMask = maskTry; bestArea = areaTry; outside = outsideTry; inkUsed = inkTry;
+      break;
+    }
   }
+  if (!outside) outside = flood(ink, w, h, border).mask;
+
   const useFill = options.forceMode === 'template' ? false
     : (!!bodyMask && bestArea > w * h * 0.004);
 
@@ -533,8 +546,8 @@ export function renderSketch(img, options = {}) {
     for (let y = bodyBox.y0; y <= bodyBox.y1; y++) {
       for (let x = bodyBox.x0; x <= bodyBox.x1; x++) {
         const i = y * w + x;
-        if (visited[i] || ink[i] || outside[i] || bodyMask[i]) continue;
-        const res = flood(ink, w, h, [[x, y]], Math.round(bestArea * 0.4));
+        if (visited[i] || inkUsed[i] || outside[i] || bodyMask[i]) continue;
+        const res = flood(inkUsed, w, h, [[x, y]], Math.round(bestArea * 0.4));
         for (let j = 0; j < res.mask.length; j++) if (res.mask[j]) visited[j] = 1;
         if (res.overflow) continue;
         const box = bboxOf(res.mask, w, h);
