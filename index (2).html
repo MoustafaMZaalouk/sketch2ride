@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+<title>ارسم عربية — رسمتك بإيدك تبقى عربية ملونة</title>
+<style>
+  :root { --ink:#15171c; --paper:#f6f3ec; --card:#fff; --muted:#6b6f78; --line:#e4dfd4; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin:0; padding:0; background:var(--paper); color:var(--ink);
+    font-family:"Cairo","Tajawal","Segoe UI",system-ui,-apple-system,sans-serif;
+    overscroll-behavior: none; }
+  body { max-width:820px; margin:0 auto; padding:12px 12px 28px; }
+  h1 { font-size:23px; margin:4px 0 2px; }
+  .sub { color:var(--muted); font-size:13px; line-height:1.6; margin:0 0 10px; }
+  .card { background:var(--card); border-radius:16px; padding:10px; box-shadow:0 2px 12px rgba(20,20,30,.07); margin-bottom:10px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  button { font:inherit; font-size:14px; border-radius:11px; border:1px solid var(--line);
+    background:#fff; color:var(--ink); padding:9px 12px; cursor:pointer; }
+  button.primary { background:var(--ink); color:#fff; border-color:var(--ink); font-weight:600; }
+  button.ghost { background:transparent; }
+  button[aria-pressed="true"] { border-color:var(--ink); box-shadow:inset 0 0 0 1px var(--ink); }
+  .stage { position:relative; border-radius:14px; overflow:hidden; background:#faf8f3;
+    line-height:0; touch-action:none; border:1px solid var(--line); }
+  canvas { display:block; width:100%; height:auto; touch-action:none; }
+  .split { position:absolute; top:0; bottom:0; width:2px; background:#fff; box-shadow:0 0 6px rgba(0,0,0,.35); display:none; }
+  .split::after { content:"↔"; position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+    width:32px; height:32px; border-radius:50%; background:#fff; color:#333; font-size:15px;
+    display:flex; align-items:center; justify-content:center; box-shadow:0 1px 6px rgba(0,0,0,.25); }
+  .handles { position:absolute; inset:0; pointer-events:none; }
+  .handle { position:absolute; width:30px; height:30px; margin:-15px 0 0 -15px; border-radius:50%;
+    border:2px solid #fff; background:rgba(21,23,28,.5); pointer-events:auto; cursor:grab; touch-action:none; }
+  .busy { position:absolute; top:8px; left:8px; background:rgba(255,255,255,.92); border:1px solid var(--line);
+    border-radius:999px; padding:4px 10px; font-size:12px; color:#444; display:none; }
+  .busy.on { display:block; }
+  .swatches { display:flex; gap:7px; flex-wrap:wrap; }
+  .sw { width:32px; height:32px; border-radius:50%; border:2px solid #fff; box-shadow:0 0 0 1px #d9d4c8; cursor:pointer; }
+  .sw[aria-pressed="true"] { box-shadow:0 0 0 2px var(--ink); }
+  .label { font-size:12.5px; color:var(--muted); margin:0 0 6px; }
+  .hint { font-size:12.5px; color:var(--muted); line-height:1.65; margin:8px 2px 0; }
+  input[type=range] { width:100%; }
+  footer { font-size:11.5px; color:#8b8f98; text-align:center; margin-top:14px; line-height:1.8; }
+  .badge { display:inline-block; font-size:11.5px; padding:3px 8px; border-radius:999px; background:#f1eee6; color:#57534a; }
+  .badge.warn { background:#fdeccd; color:#8a5a00; }
+</style>
+</head>
+<body>
+  <h1>ارسم عربية</h1>
+  <p class="sub">ارسم بإيدك على الشاشة: عجلتين دايرتين، وبعدين جسم العربية. سيبه ثانية — هيحوّل رسمتك لعربية كرتون ملونة في نفس مكانها ومقاسها. كله حساب بيكسل في المتصفح: مفيش مكتبات ولا برنامج تصميم.</p>
+
+  <div class="card">
+    <div class="stage" id="stage">
+      <canvas id="view"></canvas>
+      <div class="split" id="split"></div>
+      <div class="handles" id="handles"></div>
+      <div class="busy" id="busy">بيرسم…</div>
+    </div>
+    <p class="hint" id="status">ارسم على الشاشة بإيدك. أول حاجة: دايرتين للعجل.</p>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <button id="undo">تراجع</button>
+      <button id="clear">امسح الكل</button>
+      <button id="example" class="ghost">شوف مثال</button>
+      <button id="download" class="primary">نزّل الصورة</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <p class="label">لون العربية</p>
+    <div class="swatches" id="colors"></div>
+    <p class="label" style="margin-top:12px">قبل / بعد (اسحب)</p>
+    <input id="compare" type="range" min="0" max="100" value="0" />
+    <div class="row" style="margin-top:10px">
+      <button id="editWheels">عدّل العجل بإيدك</button>
+      <button id="autoWheels" class="ghost">رجّع التلقائي</button>
+    </div>
+    <input id="radius" type="range" min="4" max="60" value="18" style="margin-top:8px" />
+  </div>
+
+  <footer>
+    <span id="modeBadge" class="badge">—</span><br />
+    مفتوح المصدر — الكود في مستودع GitHub.
+  </footer>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
