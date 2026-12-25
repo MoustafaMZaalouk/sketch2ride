@@ -1,25 +1,45 @@
 import { renderSketch, PALETTE } from './core.js';
 
-const MAX_SIDE = 1400;
-
 const el = (id) => document.getElementById(id);
 const view = el('view');
 const vctx = view.getContext('2d');
 const stage = el('stage');
+const splitEl = el('split');
+const handlesEl = el('handles');
 const busy = el('busy');
 const statusEl = el('status');
 const modeBadge = el('modeBadge');
-const splitEl = el('split');
-const handlesEl = el('handles');
 
-let source = null;        // {data, width, height} of the loaded photo
-let original = null;      // ImageData of the photo for the compare view
-let result = null;        // {data,width,height,info}
+const MAX_W = 1100;
+const raw = document.createElement('canvas');   // the drawing, exactly as drawn
+const rawCtx = raw.getContext('2d', { willReadFrequently: true });
+
+let strokes = [];        // [[{x,y}, ...], ...] in canvas pixels
+let current = null;
+let result = null;       // {data,width,height,info}
 let color = 'yellow';
-let manualWheels = null;  // [{x,y,r},{x,y,r}] in source pixels
+let compare = 0;
+let manualWheels = null;
 let autoWheels = null;
 let editing = false;
-let compare = 0;
+let renderTimer = 0;
+
+// ---------- canvas size ----------
+function resize() {
+  const cssW = stage.clientWidth || 320;
+  const cssH = Math.round(cssW * 0.75);
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = Math.min(MAX_W, Math.round(cssW * dpr));
+  const h = Math.round(w * 0.75);
+  view.width = w; view.height = h;
+  view.style.height = cssH + 'px';
+  raw.width = w; raw.height = h;
+  drawRaw();
+  if (result) display(result);
+  else vctx.drawImage(raw, 0, 0);
+  if (editing) placeHandles();
+}
+window.addEventListener('resize', resize);
 
 // ---------- colors ----------
 const colorNames = {
@@ -36,211 +56,161 @@ for (const key of Object.keys(PALETTE)) {
   b.onclick = () => {
     color = key;
     for (const s of document.querySelectorAll('.sw')) s.setAttribute('aria-pressed', String(s === b));
-    if (source) paint();
+    if (strokes.length) scheduleRender(0);
   };
   el('colors').appendChild(b);
 }
 
-// ---------- loading ----------
-el('pick').onclick = () => el('file').click();
-el('file').onchange = (e) => {
-  const f = e.target.files && e.target.files[0];
-  if (f) loadFile(f);
-};
-el('demo').onclick = async () => {
-  setBusy(true, 'بيحمّل المثال…');
-  try {
-    const res = await fetch('demo-sketch.png');
-    const blob = await res.blob();
-    await loadBlob(blob);
-  } catch (err) {
-    statusEl.textContent = 'المثال مش موجود. جرّب تصوّر رسمتك.';
-  } finally {
-    setBusy(false);
-  }
-};
-el('reset').onclick = () => {
-  source = null; original = null; result = null; manualWheels = null; autoWheels = null;
-  editing = false; compare = 0;
-  splitEl.style.display = 'none';
-  el('compare').value = 0;
-  vctx.clearRect(0, 0, view.width, view.height);
-  statusEl.textContent = 'مستني صورة.';
-  modeBadge.textContent = '—';
-  modeBadge.className = 'badge';
-  handlesEl.innerHTML = '';
-};
+// ---------- drawing ----------
+function strokeWidth() { return Math.max(3, Math.round(view.width * 0.006)); }
 
-async function loadFile(file) {
-  setBusy(true, 'بيقرا الصورة…');
-  try {
-    await loadBlob(file);
-  } catch (err) {
-    statusEl.textContent = 'مش قادر أقرا الصورة دي. جرّب صورة تانية.';
-  } finally {
-    setBusy(false);
+function drawRaw() {
+  rawCtx.fillStyle = '#faf8f3';
+  rawCtx.fillRect(0, 0, raw.width, raw.height);
+  rawCtx.strokeStyle = '#15171c';
+  rawCtx.lineWidth = strokeWidth();
+  rawCtx.lineCap = 'round';
+  rawCtx.lineJoin = 'round';
+  for (const s of strokes) {
+    if (s.length === 1) {
+      rawCtx.beginPath();
+      rawCtx.arc(s[0].x, s[0].y, strokeWidth() / 2, 0, Math.PI * 2);
+      rawCtx.fillStyle = '#15171c';
+      rawCtx.fill();
+      continue;
+    }
+    rawCtx.beginPath();
+    rawCtx.moveTo(s[0].x, s[0].y);
+    for (let i = 1; i < s.length; i++) rawCtx.lineTo(s[i].x, s[i].y);
+    rawCtx.stroke();
   }
 }
 
-async function loadBlob(blob) {
-  const bitmap = await createImageBitmap(blob);
-  const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
-  const w = Math.max(1, Math.round(bitmap.width * scale));
-  const h = Math.max(1, Math.round(bitmap.height * scale));
-  const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  const ctx = c.getContext('2d');
-  ctx.drawImage(bitmap, 0, 0, w, h);
-  original = ctx.getImageData(0, 0, w, h);
-  source = { data: new Uint8ClampedArray(original.data), width: w, height: h };
-  view.width = w; view.height = h;
-  manualWheels = null;
-  autoWheels = null;
-  editing = false;
-  handlesEl.innerHTML = '';
-  compare = 0;
-  el('compare').value = 0;
+function pos(ev) {
+  const r = view.getBoundingClientRect();
+  return {
+    x: ((ev.clientX - r.left) / r.width) * view.width,
+    y: ((ev.clientY - r.top) / r.height) * view.height,
+  };
+}
+
+view.addEventListener('pointerdown', (ev) => {
+  if (editing) return;
+  ev.preventDefault();
+  view.setPointerCapture(ev.pointerId);
+  current = [pos(ev)];
+  strokes.push(current);
+  drawRaw();
+  vctx.drawImage(raw, 0, 0);
   splitEl.style.display = 'none';
-  paint();
+});
+view.addEventListener('pointermove', (ev) => {
+  if (!current) return;
+  ev.preventDefault();
+  const p = pos(ev);
+  const last = current[current.length - 1];
+  if (Math.hypot(p.x - last.x, p.y - last.y) < 1.5) return;
+  current.push(p);
+  drawRaw();
+  vctx.drawImage(raw, 0, 0);
+});
+const endStroke = (ev) => {
+  if (!current) return;
+  current = null;
+  scheduleRender(450);
+};
+view.addEventListener('pointerup', endStroke);
+view.addEventListener('pointercancel', endStroke);
+view.addEventListener('pointerleave', endStroke);
+
+// ---------- render ----------
+function scheduleRender(delay = 350) {
+  clearTimeout(renderTimer);
+  renderTimer = setTimeout(render, delay);
 }
 
-// ---------- painting ----------
-function setBusy(on, text) {
-  busy.classList.toggle('on', on);
-  if (text) busy.textContent = text;
-}
-
-function paint() {
-  if (!source) return;
-  setBusy(true, 'بيرسم…');
+function render() {
+  if (!strokes.length) return;
+  busy.classList.add('on');
   requestAnimationFrame(() => {
+    const img = rawCtx.getImageData(0, 0, raw.width, raw.height);
     const opts = { color };
     if (manualWheels) opts.wheels = manualWheels;
     const t0 = performance.now();
-    const out = renderSketch(source, opts);
+    const out = renderSketch({ data: img.data, width: raw.width, height: raw.height }, opts);
     const ms = Math.round(performance.now() - t0);
     result = out;
-    if (out.ok) {
-      autoWheels = out.info.wheels.map((wh) => ({ ...wh }));
-      if (!manualWheels) manualWheels = null;
-    }
-    draw(out, ms);
-    setBusy(false);
+    if (out.ok) autoWheels = out.info.wheels.map((w) => ({ ...w }));
+    display(out);
+    setStatus(out, ms);
+    busy.classList.remove('on');
+    if (editing) placeHandles();
   });
 }
 
-function draw(out, ms) {
+function display(out) {
   vctx.clearRect(0, 0, view.width, view.height);
-  if (!out.ok) {
-    vctx.putImageData(original, 0, 0);
-    statusEl.textContent = 'مالقيتش رسمة في الصورة. جرّب صورة أوضح أو ورقة فاتحة وقلم غامق.';
+  if (compare > 0) {
+    vctx.drawImage(raw, 0, 0);
+    const cut = Math.round(view.width * (1 - compare / 100));
+    if (out && out.ok) {
+      const tmp = document.createElement('canvas');
+      tmp.width = out.width; tmp.height = out.height;
+      tmp.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(out.data), out.width, out.height), 0, 0);
+      vctx.save();
+      vctx.beginPath();
+      vctx.rect(cut, 0, view.width - cut, view.height);
+      vctx.clip();
+      vctx.drawImage(tmp, 0, 0);
+      vctx.restore();
+    }
+    splitEl.style.display = 'block';
+    splitEl.style.right = `${compare}%`;
+    return;
+  }
+  splitEl.style.display = 'none';
+  if (out && out.ok) {
+    vctx.putImageData(new ImageData(new Uint8ClampedArray(out.data), out.width, out.height), 0, 0);
+  } else {
+    vctx.drawImage(raw, 0, 0);
+  }
+}
+
+function setStatus(out, ms) {
+  if (!out || !out.ok) {
+    statusEl.textContent = 'مفيش رسمة كفاية. ارسم عجلتين وجسم العربية.';
     modeBadge.textContent = 'مفيش رسمة';
     modeBadge.className = 'badge warn';
     return;
   }
-  if (compare > 0) {
-    vctx.putImageData(original, 0, 0);
-    const w = view.width;
-    const cut = Math.round(w * (1 - compare / 100));
-    const tmp = document.createElement('canvas');
-    tmp.width = out.width; tmp.height = out.height;
-    tmp.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(out.data), out.width, out.height), 0, 0);
-    vctx.save();
-    vctx.beginPath();
-    vctx.rect(cut, 0, w - cut, view.height);
-    vctx.clip();
-    vctx.drawImage(tmp, 0, 0);
-    vctx.restore();
-    splitEl.style.display = 'block';
-    splitEl.style.right = `${compare}%`;
-  } else {
-    vctx.putImageData(new ImageData(new Uint8ClampedArray(out.data), out.width, out.height), 0, 0);
-    splitEl.style.display = 'none';
-  }
-
-  const detected = out.info.wheelsDetected;
-  const mode = out.info.mode;
-  statusEl.textContent = detected
-    ? `العجل اتلقى تلقائيًا (نصف قطر ${Math.round(out.info.wheels[0].r)} بكسل) — الرسمة اتحوّلت في ${ms} مللي ثانية.`
-    : `مالقيتش العجل بثقة، فاستخدمت تقدير من حدود الرسمة — لو مش مظبوط دوس «عدّل العجل». (${ms} مللي ثانية)`;
-  modeBadge.textContent = mode === 'fill' ? 'الوضع: تلوين رسمتك' : 'الوضع: إعادة رسم على مقاس رسمتك';
-  modeBadge.className = mode === 'fill' ? 'badge' : 'badge warn';
-  if (editing) placeHandles();
+  const found = out.info.wheelsDetected;
+  statusEl.textContent = found
+    ? `العجل اتلقى تلقائيًا — الرسمة اتحوّلت في ${ms} مللي ثانية. كمّل تفاصيل أو غيّر اللون.`
+    : `مالقيتش العجلتين بثقة، فاستخدمت تقدير من حدود رسمتك — دوس «عدّل العجل» لو مش مظبوط. (${ms} مللي ثانية)`;
+  modeBadge.textContent = out.info.mode === 'fill' ? 'الوضع: تلوين رسمتك' : 'الوضع: إعادة رسم على مقاس رسمتك';
+  modeBadge.className = out.info.mode === 'fill' ? 'badge' : 'badge warn';
 }
 
-// ---------- compare slider ----------
-el('compare').oninput = (e) => {
-  compare = Number(e.target.value);
-  if (result && result.ok) draw(result, 0);
+// ---------- controls ----------
+el('undo').onclick = () => {
+  strokes.pop();
+  drawRaw();
+  if (!strokes.length) { result = null; vctx.drawImage(raw, 0, 0); statusEl.textContent = 'ارسم على الشاشة بإيدك.'; return; }
+  scheduleRender(50);
 };
-
-// ---------- wheel editing ----------
-el('editWheels').onclick = () => {
-  if (!result || !result.ok) return;
-  editing = !editing;
-  if (editing) {
-    if (!manualWheels) manualWheels = autoWheels.map((wh) => ({ ...wh }));
-    placeHandles();
-  } else {
-    handlesEl.innerHTML = '';
-  }
-};
-el('autoWheels').onclick = () => {
+el('clear').onclick = () => {
+  strokes = [];
+  result = null;
   manualWheels = null;
+  autoWheels = null;
   editing = false;
   handlesEl.innerHTML = '';
-  paint();
+  drawRaw();
+  vctx.drawImage(raw, 0, 0);
+  statusEl.textContent = 'ارسم على الشاشة بإيدك. أول حاجة: دايرتين للعجل.';
+  modeBadge.textContent = '—';
+  modeBadge.className = 'badge';
 };
-
-function placeHandles() {
-  handlesEl.innerHTML = '';
-  if (!manualWheels) return;
-  for (let i = 0; i < 2; i++) {
-    const wh = manualWheels[i];
-    const d = document.createElement('div');
-    d.className = 'handle';
-    d.style.right = `${(wh.x / view.width) * 100}%`;
-    d.style.top = `${(wh.y / view.height) * 100}%`;
-    d.dataset.i = String(i);
-    handlesEl.appendChild(d);
-    d.addEventListener('pointerdown', (ev) => {
-      ev.preventDefault();
-      d.setPointerCapture(ev.pointerId);
-      const move = (e2) => {
-        const rect = stage.getBoundingClientRect();
-        const x = ((rect.right - e2.clientX) / rect.width) * view.width;
-        const y = ((e2.clientY - rect.top) / rect.height) * view.height;
-        manualWheels[i] = { ...manualWheels[i], x: Math.max(0, Math.min(view.width, x)), y: Math.max(0, Math.min(view.height, y)) };
-        d.style.right = `${(manualWheels[i].x / view.width) * 100}%`;
-        d.style.top = `${(manualWheels[i].y / view.height) * 100}%`;
-      };
-      const up = () => {
-        d.removeEventListener('pointermove', move);
-        d.removeEventListener('pointerup', up);
-        paint();
-      };
-      d.addEventListener('pointermove', move);
-      d.addEventListener('pointerup', up);
-    });
-  }
-}
-
-// radius slider for manual wheels
-const radiusRow = document.createElement('div');
-radiusRow.className = 'row';
-radiusRow.style.marginTop = '10px';
-radiusRow.innerHTML = '<input id="radius" type="range" min="4" max="60" value="18" style="width:100%" />';
-el('wheelHint').after(radiusRow);
-radiusRow.querySelector('#radius').oninput = (e) => {
-  if (!manualWheels) return;
-  const base = autoWheels && autoWheels[0] ? autoWheels[0].r : view.height * 0.1;
-  const r = Math.round((base * Number(e.target.value)) / 18);
-  manualWheels = manualWheels.map((wh) => ({ ...wh, r }));
-  if (editing) placeHandles();
-};
-radiusRow.querySelector('#radius').onchange = () => { if (manualWheels) paint(); };
-
-// ---------- download ----------
 el('download').onclick = () => {
   if (!result || !result.ok) return;
   const c = document.createElement('canvas');
@@ -254,3 +224,109 @@ el('download').onclick = () => {
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   }, 'image/png');
 };
+el('compare').oninput = (e) => {
+  compare = Number(e.target.value);
+  display(result);
+};
+
+// ---------- wheel handles ----------
+el('editWheels').onclick = () => {
+  if (!result || !result.ok) return;
+  editing = !editing;
+  if (!editing) { handlesEl.innerHTML = ''; return; }
+  if (!manualWheels) manualWheels = (autoWheels || []).map((w) => ({ ...w }));
+  placeHandles();
+};
+el('autoWheels').onclick = () => {
+  manualWheels = null;
+  editing = false;
+  handlesEl.innerHTML = '';
+  scheduleRender(0);
+};
+el('radius').oninput = (e) => {
+  if (!manualWheels) return;
+  const base = (autoWheels && autoWheels[0] ? autoWheels[0].r : view.height * 0.1);
+  const r = Math.max(4, Math.round((base * Number(e.target.value)) / 18));
+  manualWheels = manualWheels.map((w) => ({ ...w, r }));
+  if (editing) placeHandles();
+};
+el('radius').onchange = () => { if (manualWheels) scheduleRender(0); };
+
+function placeHandles() {
+  handlesEl.innerHTML = '';
+  if (!manualWheels) return;
+  for (let i = 0; i < 2; i++) {
+    const wh = manualWheels[i];
+    if (!wh) continue;
+    const d = document.createElement('div');
+    d.className = 'handle';
+    d.style.right = `${(wh.x / view.width) * 100}%`;
+    d.style.top = `${(wh.y / view.height) * 100}%`;
+    handlesEl.appendChild(d);
+    d.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      d.setPointerCapture(ev.pointerId);
+      const move = (e2) => {
+        const r = stage.getBoundingClientRect();
+        const x = ((r.right - e2.clientX) / r.width) * view.width;
+        const y = ((e2.clientY - r.top) / r.height) * view.height;
+        manualWheels[i] = { ...manualWheels[i], x: Math.max(0, Math.min(view.width, x)), y: Math.max(0, Math.min(view.height, y)) };
+        d.style.right = `${(manualWheels[i].x / view.width) * 100}%`;
+        d.style.top = `${(manualWheels[i].y / view.height) * 100}%`;
+      };
+      const up = () => {
+        d.removeEventListener('pointermove', move);
+        d.removeEventListener('pointerup', up);
+        scheduleRender(0);
+      };
+      d.addEventListener('pointermove', move);
+      d.addEventListener('pointerup', up);
+    });
+  }
+}
+
+// ---------- example drawing ----------
+el('example').onclick = () => {
+  strokes = [];
+  manualWheels = null;
+  const W = view.width, H = view.height;
+  const cx = W / 2, base = H * 0.62, r = H * 0.115;
+  const lx = cx - r * 2.5, rx = cx + r * 2.5;
+  const wob = (x, y) => ({ x: x + (Math.random() - 0.5) * 2.2, y: y + (Math.random() - 0.5) * 2.2 });
+  // wheels
+  for (const wx of [lx, rx]) {
+    const circle = [];
+    for (let i = 0; i <= 72; i++) {
+      const a = (Math.PI * 2 * i) / 72;
+      circle.push(wob(wx + Math.cos(a) * r, base + Math.sin(a) * r));
+    }
+    strokes.push(circle);
+    for (let k = 0; k < 5; k++) {
+      const a = (Math.PI * 2 * k) / 5 + 0.3;
+      strokes.push([{ x: wx, y: base }, wob(wx + Math.cos(a) * r * 0.75, base + Math.sin(a) * r * 0.75)]);
+    }
+  }
+  // body
+  const body = [
+    [lx - r * 0.95, base], [lx - r * 0.95, base - r * 1.15], [lx + r * 0.15, base - r * 1.15],
+    [lx + r * 0.5, base - r * 2.0], [rx - r * 0.25, base - r * 2.0], [rx + r * 0.4, base - r * 1.15],
+    [rx + r * 1.0, base - r * 0.95], [rx + r * 1.0, base],
+  ].map(([x, y]) => wob(x, y));
+  const line = [];
+  for (let i = 0; i < body.length; i++) {
+    const a = body[i], b = body[(i + 1) % body.length];
+    for (let k = 0; k < 8; k++) {
+      const t = k / 8;
+      line.push(wob(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t));
+    }
+  }
+  line.push(body[0]);
+  strokes.push(line);
+  drawRaw();
+  vctx.drawImage(raw, 0, 0);
+  scheduleRender(60);
+};
+
+// ---------- start ----------
+resize();
