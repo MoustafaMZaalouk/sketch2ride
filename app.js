@@ -31,15 +31,32 @@ function resize() {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const w = Math.min(MAX_W, Math.round(cssW * dpr));
   const h = Math.round(w * 0.75);
+  const oldW = view.width || 0, oldH = view.height || 0;
+  // keep the drawing in the same place when the canvas changes size
+  // (a webfont finishing, a phone rotating, the window resizing)
+  if (strokes.length && oldW && oldH && (Math.abs(w - oldW) > 2 || Math.abs(h - oldH) > 2)) {
+    const sx = w / oldW, sy = h / oldH;
+    strokes = strokes.map((s) => s.map((p) => ({ x: p.x * sx, y: p.y * sy })));
+    if (manualWheels) manualWheels = manualWheels.map((wh) => ({ x: wh.x * sx, y: wh.y * sy, r: wh.r * (sx + sy) / 2 }));
+    if (autoWheels) autoWheels = autoWheels.map((wh) => ({ x: wh.x * sx, y: wh.y * sy, r: wh.r * (sx + sy) / 2 }));
+  }
   view.width = w; view.height = h;
   view.style.height = cssH + 'px';
   raw.width = w; raw.height = h;
+  result = null;
   drawRaw();
-  if (result) display(result);
-  else vctx.drawImage(raw, 0, 0);
+  vctx.drawImage(raw, 0, 0);
+  if (strokes.length) scheduleRender(120);
   if (editing) placeHandles();
 }
 window.addEventListener('resize', resize);
+if (window.ResizeObserver) {
+  let rt = 0;
+  new ResizeObserver(() => {
+    clearTimeout(rt);
+    rt = setTimeout(resize, 150);
+  }).observe(stage);
+}
 
 // ---------- colors ----------
 const colorNames = {
