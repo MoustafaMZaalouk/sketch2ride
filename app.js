@@ -310,35 +310,35 @@ el('example').onclick = () => {
   const W = view.width, H = view.height;
   const cx = W / 2, base = H * 0.62, r = H * 0.115;
   const lx = cx - r * 2.5, rx = cx + r * 2.5;
-  const wob = (x, y) => ({ x: x + (Math.random() - 0.5) * 2.2, y: y + (Math.random() - 0.5) * 2.2 });
-  // wheels
+  const P = (x, y) => ({ x: x + (Math.random() - 0.5) * 2.2, y: y + (Math.random() - 0.5) * 2.2 });
+  // two wheels, drawn the way a finger draws them: closed, slightly wobbly
   for (const wx of [lx, rx]) {
     const circle = [];
     for (let i = 0; i <= 72; i++) {
       const a = (Math.PI * 2 * i) / 72;
-      circle.push(wob(wx + Math.cos(a) * r, base + Math.sin(a) * r));
+      circle.push(P(wx + Math.cos(a) * r, base + Math.sin(a) * r));
     }
     strokes.push(circle);
     for (let k = 0; k < 5; k++) {
       const a = (Math.PI * 2 * k) / 5 + 0.3;
-      strokes.push([{ x: wx, y: base }, wob(wx + Math.cos(a) * r * 0.75, base + Math.sin(a) * r * 0.75)]);
+      strokes.push([{ x: wx, y: base }, P(wx + Math.cos(a) * r * 0.75, base + Math.sin(a) * r * 0.75)]);
     }
   }
-  // body
+  // body outline, closed, bottom edge running through the axles
   const body = [
     [lx - r * 0.95, base], [lx - r * 0.95, base - r * 1.15], [lx + r * 0.15, base - r * 1.15],
     [lx + r * 0.5, base - r * 2.0], [rx - r * 0.25, base - r * 2.0], [rx + r * 0.4, base - r * 1.15],
     [rx + r * 1.0, base - r * 0.95], [rx + r * 1.0, base],
-  ].map(([x, y]) => wob(x, y));
+  ];
   const line = [];
   for (let i = 0; i < body.length; i++) {
     const a = body[i], b = body[(i + 1) % body.length];
     for (let k = 0; k < 8; k++) {
       const t = k / 8;
-      line.push(wob(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t));
+      line.push(P(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t));
     }
   }
-  line.push(body[0]);
+  line.push(P(body[0][0], body[0][1]));
   strokes.push(line);
   drawRaw();
   vctx.drawImage(raw, 0, 0);
