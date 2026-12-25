@@ -37,11 +37,12 @@ Roughly 300–500 ms per render for an 1100 px canvas on a laptop, and the whole
 
 ## What works, and what does not
 
-Verified on synthetic sketches fed straight into `core.js` (pencil on paper, marker on a dark surface, rotated a few degrees, an open outline, a plain box) at 1200×900:
+Verified in a real browser on the live page, and on synthetic drawings fed straight into `core.js` (pencil on paper, marker on a dark surface, rotated a few degrees, an open outline, a plain box) at 1200×900:
 
+- **Fill mode works on the live page**: tapping **شوف مثال** draws a sample vehicle (two wheels plus a closed body outline, drawn through the same stroke pipeline as a finger), the two wheels are found automatically, and the render colours the drawn outline itself in about 400 ms on a 774×581 canvas.
 - Wheel detection: correct on every closed-circle sketch, within a few pixels of the true centre and radius, including the rotated and dark-background ones.
-- Fill mode: a clean coloured vehicle on all of those.
 - Open outlines: falls back to the redrawn body. It works, but the vehicle is a generic shape rather than yours, and your leftover stroke stays visible around it.
+- The canvas rescales its strokes when it changes size (a webfont finishing, a phone rotating), so a drawing made before the resize is not distorted.
 
 Honest limits:
 
